@@ -114,11 +114,18 @@ async function main(): Promise<void> {
     let totalDeleteTime = 0;
     let totalBackToResultsTime = 0;
     let totalRakutenLoginTime = 0;
+    // 平均値の算出用に、各処理の計測回数を個別に数える
+    // （エラーで中断したメールでも途中までの時間は累積されるため、成功件数で割ると平均が過大になる）
+    let openMailMeasuredCount = 0;
+    let imageSearchMeasuredCount = 0;
+    let backToResultsMeasuredCount = 0;
 
     // 未読に戻したメールの数をカウント（インデックス調整用）
     let skippedCount = 0;
 
     for (let i = 0; i < mailCount; i++) {
+      // メールを開いた後にエラーになった場合、未読に戻すために開封済みかを記録する
+      let mailOpened = false;
       try {
         console.log(`\n--- ${i + 1}/${mailCount}番目のメール処理中 ---`);
 
@@ -128,8 +135,10 @@ async function main(): Promise<void> {
         const currentIndex = skippedCount;
         let startTime = performance.now();
         await gmailService.openMailByIndex(page, currentIndex);
+        mailOpened = true;
         const openMailTime = performance.now() - startTime;
         totalOpenMailTime += openMailTime;
+        openMailMeasuredCount++;
         console.log(`⏱️ メールを開く: ${openMailTime.toFixed(0)}ms`);
 
         // メール内で対象画像を検索
@@ -142,6 +151,7 @@ async function main(): Promise<void> {
         );
         const imageSearchTime = performance.now() - startTime;
         totalImageSearchTime += imageSearchTime;
+        imageSearchMeasuredCount++;
         console.log(`⏱️ 画像検索: ${imageSearchTime.toFixed(0)}ms`);
 
         if (result.found && result.element) {
@@ -195,6 +205,7 @@ async function main(): Promise<void> {
         await gmailService.backToSearchResults(page);
         const backToResultsTime = performance.now() - startTime;
         totalBackToResultsTime += backToResultsTime;
+        backToResultsMeasuredCount++;
         console.log(`⏱️ 検索結果一覧に戻る: ${backToResultsTime.toFixed(0)}ms`);
 
         processedCount++;
@@ -202,6 +213,21 @@ async function main(): Promise<void> {
         console.error(`\n⚠️ ${i + 1}番目のメール処理でエラーが発生しました:`);
         console.error(error instanceof Error ? error.message : String(error));
         console.log('次のメールに進みます...');
+
+        // エラーになったメールは削除されずリストに残るため、未読に戻してインデックスをずらす
+        // （ずらさないと次のループで同じメールを開き直し、同じ失敗を繰り返してしまう）
+        if (mailOpened) {
+          try {
+            await gmailService.markAsUnread(page);
+            markedAsUnreadCount++;
+          } catch (markError) {
+            console.error(
+              '未読に戻せませんでした:',
+              markError instanceof Error ? markError.message : String(markError)
+            );
+          }
+        }
+        skippedCount++;
 
         // エラーが発生しても検索結果一覧に戻る試みをする
         try {
@@ -221,12 +247,19 @@ async function main(): Promise<void> {
     console.log(`削除したメール数: ${deletedCount}`);
     console.log(`未読に戻したメール数: ${markedAsUnreadCount}`);
     console.log('\n--- パフォーマンス統計 ---');
-    // processedCountが0（1件も処理成功しなかった）場合に平均計算がNaN/Infinityになるのを防ぐ
-    if (processedCount > 0) {
-      console.log(`メールを開く（平均）: ${(totalOpenMailTime / processedCount).toFixed(0)}ms`);
-      console.log(`画像検索（平均）: ${(totalImageSearchTime / processedCount).toFixed(0)}ms`);
-    } else {
-      console.log('処理に成功したメールがありませんでした（平均処理時間は算出できません）');
+    // 計測回数が0の場合に平均計算がNaN/Infinityになるのを防ぐ
+    if (openMailMeasuredCount > 0) {
+      console.log(
+        `メールを開く（平均）: ${(totalOpenMailTime / openMailMeasuredCount).toFixed(0)}ms`
+      );
+    }
+    if (imageSearchMeasuredCount > 0) {
+      console.log(
+        `画像検索（平均）: ${(totalImageSearchTime / imageSearchMeasuredCount).toFixed(0)}ms`
+      );
+    }
+    if (processedCount === 0) {
+      console.log('処理に成功したメールがありませんでした');
     }
     if (clickedCount > 0) {
       console.log(`リンククリック（平均）: ${(totalClickTime / clickedCount).toFixed(0)}ms`);
@@ -239,9 +272,9 @@ async function main(): Promise<void> {
         `未読に戻す（平均）: ${(totalMarkAsUnreadTime / markedAsUnreadCount).toFixed(0)}ms`
       );
     }
-    if (processedCount > 0) {
+    if (backToResultsMeasuredCount > 0) {
       console.log(
-        `検索結果一覧に戻る（平均）: ${(totalBackToResultsTime / processedCount).toFixed(0)}ms`
+        `検索結果一覧に戻る（平均）: ${(totalBackToResultsTime / backToResultsMeasuredCount).toFixed(0)}ms`
       );
     }
     if (totalRakutenLoginTime > 0) {

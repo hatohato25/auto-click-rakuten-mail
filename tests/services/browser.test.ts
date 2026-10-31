@@ -90,6 +90,7 @@ describe('BrowserService', () => {
         expect.objectContaining({
           userAgent: expect.stringContaining('Mozilla'),
           viewport: { width: 1280, height: 720 },
+          locale: 'ja-JP',
           javaScriptEnabled: true,
         })
       );

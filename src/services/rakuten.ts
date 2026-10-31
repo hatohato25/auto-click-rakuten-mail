@@ -1,5 +1,12 @@
 import type { Page } from 'playwright';
 
+// 楽天のログイン画面（SPA）のホスト名
+const LOGIN_HOSTNAME = 'login.account.rakuten.com';
+// 入力欄・ボタンの表示待ち。SPA内の画面切り替えやCI環境の遅さを考慮して長めに取る
+const ELEMENT_TIMEOUT_MS = 10000;
+// ログインボタン押下後、元のページへリダイレクトされるまでの待ち時間
+const LOGIN_REDIRECT_TIMEOUT_MS = 20000;
+
 /**
  * 楽天サイトへのログイン処理を管理するサービスクラス
  */
@@ -28,7 +35,8 @@ export class RakutenService {
 
       // ログインフォームが存在するかチェック
       const loginFormSelectors = [
-        'input[name="u"]', // ユーザーID入力フィールド
+        '#user_id', // ユーザーID入力フィールド（login.account.rakuten.com）
+        'input[name="u"]', // ユーザーID入力フィールド（旧ログイン画面）
         'input[type="text"][placeholder*="ユーザID"]',
         'input[type="text"][placeholder*="User ID"]',
       ];
@@ -67,12 +75,14 @@ export class RakutenService {
       // ========================================
       const currentUrl = page.url();
 
-      const passwordSelectors = [
+      // 先頭ほど優先（現行の login.account.rakuten.com → 旧ログイン画面の順）
+      const passwordSelector = [
+        '#password_current',
+        'input[name="password"]',
         'input[name="p"]',
-        'input[id="loginInner_p"]',
-        'input[type="password"]',
         '#loginInner_p',
-      ];
+        'input[type="password"]',
+      ].join(', ');
 
       // パスワード入力フィールドが既に表示されているか確認
       // 既にユーザーIDが入力済みの場合、パスワード入力画面から開始される
@@ -84,20 +94,11 @@ export class RakutenService {
         isPasswordScreen = true;
       } else {
         // 2. URLで判定できない場合はパスワード入力フィールドの存在で判定
-        for (const selector of passwordSelectors) {
-          try {
-            const passwordCheck = await page.waitForSelector(selector, {
-              timeout: 1000, // タイムアウトを延長
-              state: 'visible',
-            });
-            if (passwordCheck) {
-              isPasswordScreen = true;
-              break;
-            }
-          } catch {
-            // 次のセレクタを試す
-          }
-        }
+        isPasswordScreen = await page
+          .locator(passwordSelector)
+          .filter({ visible: true })
+          .first()
+          .isVisible();
       }
 
       if (isPasswordScreen) {
@@ -110,34 +111,19 @@ export class RakutenService {
       if (!isPasswordScreen) {
         console.log('[ステップ1] ユーザーID入力画面');
 
-        const userIdSelectors = [
+        const userIdSelector = [
+          '#user_id',
+          'input[name="username"]',
           'input[name="u"]',
-          'input[id="loginInner_u"]',
-          'input[type="text"]',
+          '#loginInner_u',
           'input[placeholder*="ユーザID"]',
           'input[placeholder*="User ID"]',
-          '#loginInner_u',
-        ];
+        ].join(', ');
 
-        let userIdInput: Awaited<ReturnType<Page['$']>> = null;
-
-        // 各セレクタを順番に試す（タイムアウトを大幅短縮）
-        for (const selector of userIdSelectors) {
-          try {
-            userIdInput = await page.waitForSelector(selector, {
-              timeout: 500,
-              state: 'visible',
-            });
-            if (userIdInput) {
-              console.log(`  ✓ ユーザーID入力フィールドが見つかりました: ${selector}`);
-              break;
-            }
-          } catch {
-            // 次のセレクタを試す
-          }
-        }
-
-        if (!userIdInput) {
+        const userIdInput = page.locator(userIdSelector).filter({ visible: true }).first();
+        try {
+          await userIdInput.waitFor({ timeout: ELEMENT_TIMEOUT_MS, state: 'visible' });
+        } catch {
           // デバッグ用：スクリーンショットを保存
           await page.screenshot({ path: 'rakuten-login-error-step1.png' });
           console.error(
@@ -146,21 +132,13 @@ export class RakutenService {
           console.error('  ✗ 現在のURL:', page.url());
           throw new Error('ユーザーID入力フィールドが見つかりませんでした');
         }
+        console.log('  ✓ ユーザーID入力フィールドが見つかりました');
 
-        // ユーザーIDを入力（待機時間を削除）
         console.log('  → ユーザーIDを入力しています...');
         await userIdInput.fill(userId);
 
-        // 「次へ」ボタンを探してクリック（タイムアウトを大幅短縮）
-        const nextBtn = page.getByRole('button', { name: '次へ' });
-        await nextBtn.waitFor({ timeout: 1000, state: 'visible' });
-        console.log('  ✓ 次へボタンが見つかりました');
-        await nextBtn.click();
+        await this.clickNextButton(page);
         console.log('  → 次へボタンをクリックしました');
-
-        // ページ遷移を待機（パスワード入力画面へ）- 最小限の待機
-        await page.waitForLoadState('domcontentloaded');
-        await page.waitForTimeout(200);
       } else {
         console.log('[ステップ1] スキップ（既にユーザーID入力済み）');
       }
@@ -171,20 +149,11 @@ export class RakutenService {
       console.log('[ステップ2] パスワード入力画面');
 
       // パスワード入力フィールドを探す（画面判定で使用したセレクタを再利用）
-      let passwordInput: Awaited<ReturnType<Page['$']>> = null;
-      for (const selector of passwordSelectors) {
-        try {
-          passwordInput = await page.waitForSelector(selector, { timeout: 1000, state: 'visible' });
-          if (passwordInput) {
-            console.log(`  ✓ パスワード入力フィールドが見つかりました: ${selector}`);
-            break;
-          }
-        } catch {
-          // 次のセレクタを試す
-        }
-      }
-
-      if (!passwordInput) {
+      // ユーザーID送信後の画面切り替え（SPA内の遷移）を待つため、タイムアウトは長めに取る
+      const passwordInput = page.locator(passwordSelector).filter({ visible: true }).first();
+      try {
+        await passwordInput.waitFor({ timeout: ELEMENT_TIMEOUT_MS, state: 'visible' });
+      } catch {
         await page.screenshot({ path: 'rakuten-login-error-step2.png' });
         console.error(
           '  ✗ パスワード画面のスクリーンショットを保存しました: rakuten-login-error-step2.png'
@@ -192,24 +161,27 @@ export class RakutenService {
         console.error('  ✗ 現在のURL:', page.url());
         throw new Error('パスワード入力フィールドが見つかりませんでした');
       }
+      console.log('  ✓ パスワード入力フィールドが見つかりました');
 
-      // パスワードを入力（待機時間を削除）
       console.log('  → パスワードを入力しています...');
       await passwordInput.fill(password);
 
-      // ログインボタン（パスワード画面の「次へ」ボタン）をクリック（タイムアウトを大幅短縮）
-      const loginBtn = page.getByRole('button', { name: '次へ' });
-      await loginBtn.waitFor({ timeout: 1000, state: 'visible' });
-      console.log('  ✓ ログインボタンが見つかりました');
-      await loginBtn.click();
+      // ログインボタン（パスワード画面の「次へ」ボタン）をクリック
+      await this.clickNextButton(page);
       console.log('  → ログインボタンをクリックしました');
 
       // ログイン後のページ遷移を待機
-      // 初回ログイン時はリダイレクトや追加画面が表示される可能性があるため、
-      // domcontentloadedでページ遷移完了を確実に待つ
+      // ログイン画面はSPAのため domcontentloaded では遷移完了を判定できない。
+      // ログイン画面のドメインから離れるまで待ち、離れなければ verifyLogin で失敗として扱う
       console.log('  → ログイン処理のページ遷移を待機中...');
-      await page.waitForLoadState('domcontentloaded');
-      await page.waitForTimeout(1000);
+      try {
+        await page.waitForURL((url) => url.hostname !== LOGIN_HOSTNAME, {
+          timeout: LOGIN_REDIRECT_TIMEOUT_MS,
+          waitUntil: 'domcontentloaded',
+        });
+      } catch {
+        console.error('  ✗ ログイン後のページ遷移が確認できませんでした:', page.url());
+      }
 
       // ログイン成功を確認
       const loginSuccess = await this.verifyLogin(page);
@@ -228,6 +200,22 @@ export class RakutenService {
         `楽天へのログインに失敗しました: ${error instanceof Error ? error.message : String(error)}`
       );
     }
+  }
+
+  /**
+   * 表示中の「次へ」ボタンをクリック
+   * パスワード画面ではユーザーID画面の「次へ」ボタンが非表示のままDOMに残るため、表示中のものに限定する。
+   * 表示言語が英語の場合は「Next」になるため両方を対象にする
+   * @param page - ページインスタンス
+   */
+  private async clickNextButton(page: Page): Promise<void> {
+    const nextBtn = page
+      .getByRole('button', { name: /^(次へ|Next)$/ })
+      .filter({ visible: true })
+      .first();
+    await nextBtn.waitFor({ timeout: ELEMENT_TIMEOUT_MS, state: 'visible' });
+    console.log('  ✓ 次へボタンが見つかりました');
+    await nextBtn.click();
   }
 
   /**

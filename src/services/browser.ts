@@ -53,6 +53,10 @@ export class BrowserService {
         userAgent:
           'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         viewport: { width: 1280, height: 720 },
+        // 実行環境（GitHub Actionsはen-US）によって楽天・Gmailの表示言語が変わり、
+        // 「次へ」等の文言に依存するセレクタが失敗するため日本語に固定する
+        locale: 'ja-JP',
+        timezoneId: 'Asia/Tokyo',
         // Javascriptが有効化されていることを保証
         javaScriptEnabled: true,
       };
