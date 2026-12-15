@@ -10,7 +10,9 @@ on:
 
 jobs:
   auto-click:
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 が Ubuntu 26.04 に未対応のためバージョンを固定
+    # Playwright を 26.04 対応版に更新したら ubuntu-latest への変更を見直す
+    runs-on: ubuntu-24.04
 
     steps:
       # リポジトリをチェックアウト
