@@ -4,6 +4,9 @@ import type { Page } from 'playwright';
 const LOGIN_HOSTNAME = 'login.account.rakuten.com';
 // 入力欄・ボタンの表示待ち。SPA内の画面切り替えやCI環境の遅さを考慮して長めに取る
 const ELEMENT_TIMEOUT_MS = 10000;
+// 送信ボタンの検出条件。文言は画面ごとに変わるためクラスを主とし、文言は完全一致のみ
+const SUBMIT_BUTTON_CLASS_SELECTOR = '.h4k5-e2e-button__submit';
+const SUBMIT_BUTTON_NAME_PATTERN = /^(次へ|Next|パスワードでログイン)$/;
 // ログインボタン押下後、元のページへリダイレクトされるまでの待ち時間
 const LOGIN_REDIRECT_TIMEOUT_MS = 20000;
 
@@ -137,7 +140,7 @@ export class RakutenService {
         console.log('  → ユーザーIDを入力しています...');
         await userIdInput.fill(userId);
 
-        await this.clickNextButton(page);
+        await this.clickSubmitButton(page);
         console.log('  → 次へボタンをクリックしました');
       } else {
         console.log('[ステップ1] スキップ（既にユーザーID入力済み）');
@@ -166,8 +169,8 @@ export class RakutenService {
       console.log('  → パスワードを入力しています...');
       await passwordInput.fill(password);
 
-      // ログインボタン（パスワード画面の「次へ」ボタン）をクリック
-      await this.clickNextButton(page);
+      // ログインボタン（パスワード画面の「パスワードでログイン」ボタン）をクリック
+      await this.clickSubmitButton(page);
       console.log('  → ログインボタンをクリックしました');
 
       // ログイン後のページ遷移を待機
@@ -203,19 +206,22 @@ export class RakutenService {
   }
 
   /**
-   * 表示中の「次へ」ボタンをクリック
-   * パスワード画面ではユーザーID画面の「次へ」ボタンが非表示のままDOMに残るため、表示中のものに限定する。
-   * 表示言語が英語の場合は「Next」になるため両方を対象にする
+   * 表示中の送信ボタン（ユーザーID画面の「次へ」/ パスワード画面の「パスワードでログイン」）をクリック
+   * 画面ごとに文言が変わるため、文言に依存しない送信ボタン用クラスを主に使い、
+   * 完全一致の文言（次へ / Next / パスワードでログイン）の role=button を併用する。
+   * 「パスワードをお忘れの方」「別の楽天IDでログイン」等を誤クリックしないよう部分一致は使わない。
+   * パスワード画面ではユーザーID画面のボタンが非表示のままDOMに残るため、表示中のものに限定する
    * @param page - ページインスタンス
    */
-  private async clickNextButton(page: Page): Promise<void> {
-    const nextBtn = page
-      .getByRole('button', { name: /^(次へ|Next)$/ })
+  private async clickSubmitButton(page: Page): Promise<void> {
+    const submitBtn = page
+      .locator(SUBMIT_BUTTON_CLASS_SELECTOR)
+      .or(page.getByRole('button', { name: SUBMIT_BUTTON_NAME_PATTERN }))
       .filter({ visible: true })
       .first();
-    await nextBtn.waitFor({ timeout: ELEMENT_TIMEOUT_MS, state: 'visible' });
-    console.log('  ✓ 次へボタンが見つかりました');
-    await nextBtn.click();
+    await submitBtn.waitFor({ timeout: ELEMENT_TIMEOUT_MS, state: 'visible' });
+    console.log('  ✓ 送信ボタンが見つかりました');
+    await submitBtn.click();
   }
 
   /**
